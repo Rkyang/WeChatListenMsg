@@ -60,6 +60,37 @@ internal sealed class ChatView
         return new ChatView(window, bounds, search, button, enabled, weChatId, scale);
     }
 
+    internal static string CandidateAccountId(IntPtr window)
+    {
+        Native.Rectangle bounds;
+        if (window == IntPtr.Zero || !Native.GetClientBounds(window, out bounds)) return string.Empty;
+        uint dpi = Native.GetDpiForWindow(window);
+        double scale = dpi == 0 ? 1.0 : dpi / 96.0;
+        int size = Scale(scale, 40);
+        using (var avatar = Capture(new Rectangle(bounds.Left + Scale(scale, 10), bounds.Top, size, size)))
+        using (var normalized = new Bitmap(18, 18, PixelFormat.Format24bppRgb))
+        {
+            if (avatar == null) return string.Empty;
+            using (var graphics = Graphics.FromImage(normalized))
+            {
+                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                graphics.DrawImage(avatar, new Rectangle(0, 0, 18, 18));
+            }
+            var area = new Rectangle(0, 0, 18, 18);
+            var data = normalized.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            byte[] pixels = new byte[Math.Abs(data.Stride) * normalized.Height];
+            try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); }
+            finally { normalized.UnlockBits(data); }
+            string executable = Native.GetProcessPath(window).ToLowerInvariant();
+            byte[] pathBytes = System.Text.Encoding.UTF8.GetBytes(executable);
+            byte[] identity = new byte[pathBytes.Length + pixels.Length];
+            Buffer.BlockCopy(pathBytes, 0, identity, 0, pathBytes.Length);
+            Buffer.BlockCopy(pixels, 0, identity, pathBytes.Length, pixels.Length);
+            using (var hash = SHA256.Create())
+                return "WX-" + BitConverter.ToString(hash.ComputeHash(identity), 0, 6).Replace("-", "");
+        }
+    }
+
     private static bool OwnsButton(IntPtr window, Native.Rectangle button, double scale)
     {
         var anchor = new Native.Point { X = button.Left + Scale(scale, 12), Y = button.Top + Scale(scale, 9) };

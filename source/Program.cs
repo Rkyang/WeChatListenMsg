@@ -693,7 +693,14 @@ internal sealed class GuardForm : Form
 
     private ChatView ReadChat(IntPtr window)
     {
-        return ChatView.Read(window, windowAccounts.Get(window));
+        string account = windowAccounts.Get(window);
+        if (account.Length == 0)
+        {
+            string candidate = ChatView.CandidateAccountId(window);
+            if (candidate.Length > 0 && rules.GetWeChat(candidate) != null)
+                account = candidate;
+        }
+        return ChatView.Read(window, account);
     }
 
     private ChatView ViewFor(IntPtr window)
