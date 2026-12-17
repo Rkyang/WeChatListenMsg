@@ -28,11 +28,14 @@ internal static class TitleReader
 
     internal static async Task<string> Read(IntPtr window, ChatTitle title)
     {
+        // A glyph alone can identify the preview but cannot authorize automatic sending.
+        if (title.IsPeriod) return null;
         return (await ReadWithType(window, title)).Title;
     }
 
     internal static async Task<Reading> ReadWithType(IntPtr window, ChatTitle title)
     {
+        if (title.IsPeriod) return new Reading(".", ConversationType.Unknown);
         var header = title.Header;
         using (var copy = new Bitmap(title.Preview))
         using (var selected = title.SelectedName == null ? null : new Bitmap(title.SelectedName))

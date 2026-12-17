@@ -166,8 +166,9 @@ internal sealed class ChatView
             int right = Math.Min(layout.Width - Scale(scale, 120), left + Scale(scale, 490));
             if (right - left < Scale(scale, 46)) return null;
             Rectangle rect;
+            bool punctuation;
             using (var header = layout.Clone(new Rectangle(left, 0, right - left, Scale(scale, 78)), PixelFormat.Format24bppRgb))
-                rect = ConversationLayout.Title(header, scale);
+                rect = ConversationLayout.Title(header, scale, out punctuation);
             if (rect.IsEmpty) return null;
             rect.Offset(left, 0);
             var start = new Native.Point { X = Bounds.Left + rect.Left, Y = Bounds.Top + rect.Top + rect.Height / 2 };
@@ -175,7 +176,7 @@ internal sealed class ChatView
             if (Native.RootAt(start) != Window || Native.RootAt(end) != Window) return null;
             using (var crop = layout.Clone(rect, PixelFormat.Format24bppRgb))
             {
-                var title = ChatTitle.FromCrop(crop);
+                var title = ChatTitle.FromCrop(crop, punctuation);
                 if (title != null)
                 {
                     title.Header = new Rectangle(start.X - Scale(scale, 4), Bounds.Top + rect.Top,
@@ -210,16 +211,18 @@ internal sealed class ChatTitle : IDisposable
 {
     internal readonly string Signature;
     internal readonly Bitmap Preview;
+    internal readonly bool IsPeriod;
     internal Rectangle Header;
     internal Bitmap SelectedName;
 
-    private ChatTitle(string signature, Bitmap image)
+    private ChatTitle(string signature, Bitmap image, bool punctuation)
     {
         Signature = signature;
         Preview = image;
+        IsPeriod = punctuation;
     }
 
-    internal static ChatTitle FromCrop(Bitmap crop)
+    internal static ChatTitle FromCrop(Bitmap crop, bool punctuation = false)
     {
         var area = new Rectangle(0, 0, crop.Width, crop.Height);
         var data = crop.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
@@ -247,8 +250,8 @@ internal sealed class ChatTitle : IDisposable
             }
         }
 
-        if (count < 12 || first > 17 || last >= crop.Width - 3 || bottom - top < 5
-            || top == 0 || bottom == crop.Height - 1) return null;
+        if (first > 17 || last >= crop.Width - 3 || top == 0 || bottom == crop.Height - 1
+            || (punctuation ? count < 2 : count < 12 || bottom - top < 5)) return null;
         int width = last - first + 1;
         int height = bottom - top + 1;
         var pixels = new byte[width * height + 4];
@@ -261,7 +264,7 @@ internal sealed class ChatTitle : IDisposable
         string signature;
         using (var hash = SHA256.Create()) signature = Convert.ToBase64String(hash.ComputeHash(pixels));
         int previewWidth = Math.Min(crop.Width - first, width + 12);
-        return new ChatTitle(signature, crop.Clone(new Rectangle(Math.Max(0, first - 3), 0, previewWidth, crop.Height), crop.PixelFormat));
+        return new ChatTitle(signature, crop.Clone(new Rectangle(Math.Max(0, first - 3), 0, previewWidth, crop.Height), crop.PixelFormat), punctuation);
     }
 
     internal string SavePreview()

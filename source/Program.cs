@@ -80,7 +80,7 @@ internal sealed class GuardForm : Form
     internal GuardForm()
     {
         DisplayLayout.Configure(this);
-        Text = "listenMsg 1.1 · 微信防误发";
+        Text = "listenMsg 1.1.1 · 微信防误发";
         Font = new Font("Microsoft YaHei UI", 10F);
         BackColor = Color.FromArgb(246, 249, 252);
         ForeColor = Color.FromArgb(38, 54, 69);
@@ -765,18 +765,18 @@ internal sealed class GuardForm : Form
                     ChatView captured = heldClick;
                     heldClick = null;
                     if (active && captured.Send.Contains(mouse.Position)
-                        && Native.RootAt(mouse.Position) == captured.Window)
+                        && Native.GetForegroundWindow() == captured.Window)
                         QueueAttempt(captured);
                     return new IntPtr(1);
                 }
                 if (active && kind != Native.LeftUp)
                 {
                     inputVersion++;
-                    IntPtr target = Native.RootAt(mouse.Position);
+                    IntPtr target = Native.GetForegroundWindow();
                     ChatView view = ReadTarget(target);
                     if (view != null && kind != Native.MouseWheel)
                     {
-                        if (kind == Native.LeftDown && view.Send.Contains(mouse.Position) && view.SendIsEnabledNow())
+                        if (kind == Native.LeftDown && view.Send.Contains(mouse.Position))
                         {
                             heldClick = view;
                             return new IntPtr(1);
@@ -818,7 +818,6 @@ internal sealed class GuardForm : Form
                     Notify("当前会话未能确认", "草稿仍在微信。请看清聊天标题，再重新发送。");
                     return;
                 }
-                if (!current.SendEnabled) return;
                 string recognized = await TitleReader.Read(current.Window, title);
                 if (!active || version != inputVersion || Native.GetForegroundWindow() != original.Window) return;
                 var rule = rules.FindRecognized(title.Signature, recognized, current.WeChatId);
@@ -840,7 +839,7 @@ internal sealed class GuardForm : Form
                 var finalView = ReadChat(original.Window);
                 using (var finalTitle = finalView == null ? null : finalView.ReadTitle())
                 {
-                    if (finalTitle == null || finalTitle.Signature != title.Signature || !finalView.SendEnabled
+                    if (finalTitle == null || finalTitle.Signature != title.Signature
                         || finalView.WeChatId != current.WeChatId)
                     {
                         Notify("会话或发送状态已变化", "草稿留在微信。请检查后重新发送。");

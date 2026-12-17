@@ -40,10 +40,18 @@ internal static class ConversationLayout
 
     internal static Rectangle Title(Bitmap header, double scale)
     {
+        bool punctuation;
+        return Title(header, scale, out punctuation);
+    }
+
+    internal static Rectangle Title(Bitmap header, double scale, out bool punctuation)
+    {
+        punctuation = false;
+        int bottom = TitleBottom(header, scale);
         int lead = (int)(8 * scale);
         int probe = Math.Min(header.Width, (int)(115 * scale));
         int first = -1, last = -1;
-        for (int y = (int)(10 * scale); y < header.Height; y++)
+        for (int y = (int)(10 * scale); y < bottom; y++)
         {
             int ink = 0;
             for (int x = lead; x < probe; x++)
@@ -58,7 +66,7 @@ internal static class ConversationLayout
             first = last = -1;
         }
         if (first < 0 || last - first < 6 * scale || last - first > 23 * scale)
-            return Rectangle.Empty;
+            return PeriodTitle(header, scale, bottom, out punctuation);
         int start = -1, end = -1;
         for (int x = lead; x < header.Width; x++)
         {
@@ -72,9 +80,56 @@ internal static class ConversationLayout
             }
         }
         if (start < 0 || start > 34 * scale || end >= header.Width - 3 || end - start < 4 * scale)
-            return Rectangle.Empty;
+            return PeriodTitle(header, scale, bottom, out punctuation);
         return Rectangle.FromLTRB(start - 3, Math.Max(0, first - (int)(4 * scale)),
-            Math.Min(header.Width, end + 6), Math.Min(header.Height, last + (int)(5 * scale)));
+            Math.Min(header.Width, end + 6), Math.Min(bottom, last + (int)(5 * scale)));
+    }
+
+    private static int TitleBottom(Bitmap header, double scale)
+    {
+        int offset = Math.Max(1, (int)Math.Round(scale * 2));
+        int right = Math.Min(header.Width - 1, (int)(110 * scale));
+        int left = (int)(36 * scale);
+        if (right <= left) return header.Height;
+        // The reminder card starts with a broad background change under the title.
+        for (int y = (int)(55 * scale); y + offset < header.Height; y++)
+        {
+            int across = 0;
+            for (int x = left; x < right; x += offset)
+                if (Math.Abs(header.GetPixel(x, y).R - header.GetPixel(1, y).R) >= 12
+                    && Math.Abs(header.GetPixel(x, y + offset).R - header.GetPixel(1, y + offset).R) >= 12)
+                    across += offset;
+            if (across >= (right - left) * 0.85) return y;
+        }
+        return header.Height;
+    }
+
+    private static Rectangle PeriodTitle(Bitmap header, double scale, int bottom, out bool punctuation)
+    {
+        punctuation = false;
+        int firstX = header.Width, firstY = header.Height, lastX = -1, lastY = -1, pixels = 0;
+        int limit = Math.Min(header.Width, (int)(110 * scale));
+        // Look for a single compact mark at the normal text baseline, above any reminder card.
+        for (int y = (int)(12 * scale); y < bottom; y++)
+        for (int x = (int)(6 * scale); x < limit; x++)
+        {
+            if (!IsInk(header, x, y)) continue;
+            pixels++;
+            firstX = Math.Min(firstX, x);
+            firstY = Math.Min(firstY, y);
+            lastX = Math.Max(lastX, x);
+            lastY = Math.Max(lastY, y);
+        }
+        int width = lastX - firstX + 1, height = lastY - firstY + 1;
+        if (pixels < 2 || firstX > 34 * scale || firstY < 24 * scale
+            || width > 4 * scale || height > 4 * scale
+            || pixels * 2 < width * height || lastY >= bottom - 1)
+            return Rectangle.Empty;
+        punctuation = true;
+        return Rectangle.FromLTRB(Math.Max(0, firstX - (int)(5 * scale)),
+            Math.Max(0, firstY - (int)(5 * scale)),
+            Math.Min(header.Width, lastX + (int)(6 * scale)),
+            Math.Min(bottom, lastY + (int)(6 * scale)));
     }
 
     internal static Rectangle SelectedName(Bitmap image, int divider, double scale)
