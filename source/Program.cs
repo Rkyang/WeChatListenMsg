@@ -12,6 +12,7 @@ internal static class Program
     [STAThread]
     internal static void Main()
     {
+        Logger.Info("start version=" + ReleaseVersion.Number);
         bool created;
         using (var single = new Mutex(true, @"Local\listenMsg.v1", out created))
         {
@@ -27,10 +28,12 @@ internal static class Program
             try { Application.Run(new GuardForm()); }
             catch (Win32Exception error)
             {
+                Logger.Error("startup win32 failure", error);
                 MessageBox.Show("无法启动键鼠保护。\n" + error.Message, "listenMsg", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             catch (Exception error)
             {
+                Logger.Error("startup failure", error);
                 MessageBox.Show("程序启动失败。\n" + error, "listenMsg", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
@@ -41,7 +44,6 @@ internal static class Program
 internal sealed class GuardForm : Form
 {
     private readonly Rules rules = new Rules();
-    private readonly WindowAccounts windowAccounts = new WindowAccounts();
     private readonly ListView entries = new ListView();
     private readonly TextBox filterName = new TextBox();
     private readonly ComboBox filterRule = new ComboBox();
@@ -52,6 +54,7 @@ internal sealed class GuardForm : Form
     private readonly Button enroll = new Button();
     private readonly Button remove = new Button();
     private readonly Button editRule = new Button();
+    private readonly Button refreshRule = new Button();
     private readonly Button hide = new Button();
     private readonly Button remarkWeChat = new Button();
     private readonly Button bindWeChat = new Button();
@@ -80,7 +83,7 @@ internal sealed class GuardForm : Form
     internal GuardForm()
     {
         DisplayLayout.Configure(this);
-        Text = "listenMsg 1.1.1 · 微信防误发";
+        Text = "listenMsg " + ReleaseVersion.Number + " · 微信防误发";
         Font = new Font("Microsoft YaHei UI", 10F);
         BackColor = Color.FromArgb(246, 249, 252);
         ForeColor = Color.FromArgb(38, 54, 69);
@@ -258,6 +261,13 @@ internal sealed class GuardForm : Form
         editRule.Text = "修改规则";
         StyleButton(editRule, false);
         editRule.Click += delegate { EditSelected(); };
+        refreshRule.Text = "重新识别会话";
+        StyleButton(refreshRule, false);
+        refreshRule.Click += async delegate
+        {
+            if (entries.SelectedItems.Count == 1)
+                await Enroll((Rules.Entry)entries.SelectedItems[0].Tag);
+        };
         hide.Text = "收起到托盘";
         StyleButton(hide, false);
         hide.Click += delegate { Hide(); };
@@ -267,7 +277,7 @@ internal sealed class GuardForm : Form
         bindWeChat.Text = "绑定微信窗口";
         StyleButton(bindWeChat, false);
         bindWeChat.Click += async delegate { await BindCurrentWindow(); };
-        buttons.Controls.AddRange(new Control[] { enroll, editRule, remove, bindWeChat, remarkWeChat, hide });
+        buttons.Controls.AddRange(new Control[] { enroll, editRule, refreshRule, remove, bindWeChat, remarkWeChat, hide });
         status.Dock = DockStyle.Fill;
         status.AutoSize = true;
         status.Margin = new Padding(3, 5, 3, 2);
@@ -296,6 +306,8 @@ internal sealed class GuardForm : Form
             rules.Entries.Clear();
             MessageBox.Show("名单配置无法读取，已使用严格模式。\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+        Logger.Info("rules loaded strict=" + rules.Strict + " shortcut=" + (rules.SendWithControl ? "Ctrl+Enter" : "Enter")
+            + " entries=" + rules.Entries.Count + " accounts=" + rules.WeChats.Count);
         sendShortcut.SelectedIndex = rules.SendWithControl ? 1 : 0;
         sendShortcut.SelectedIndexChanged += delegate
         {
@@ -555,14 +567,14 @@ internal sealed class GuardForm : Form
 
     private bool BindWindow(IntPtr window, int process)
     {
-        string previous = windowAccounts.Get(window);
+        string previous = BoundAccount(window);
         using (var dialog = new WeChatRemarkDialog(rules.AccountChoices(), previous, true))
         {
             if (dialog.ShowDialog(this) != DialogResult.OK) return false;
             var account = dialog.Account ?? new Rules.WeChat("WX-" + Guid.NewGuid().ToString("N").ToUpperInvariant(), dialog.Remark, true);
             int currentProcess;
             Native.GetWindowThreadProcessId(window, out currentProcess);
-            if (currentProcess != process || !windowAccounts.Set(window, account.Id))
+            if (currentProcess != process || !WindowAccounts.Set(window, account.Id))
             {
                 MessageBox.Show(this, "微信窗口已关闭或无法绑定，请切回微信后重试。", Text);
                 return false;
@@ -575,8 +587,8 @@ internal sealed class GuardForm : Form
             {
                 account.Manual = oldManual;
                 if (added) rules.WeChats.Remove(account);
-                windowAccounts.Clear(window);
-                if (previous.Length > 0) windowAccounts.Set(window, previous);
+                WindowAccounts.Clear(window);
+                if (previous.Length > 0) WindowAccounts.Set(window, previous);
                 latest = null;
                 inputVersion++;
                 return false;
@@ -679,11 +691,15 @@ internal sealed class GuardForm : Form
             int process;
             Native.GetWindowThreadProcessId(window, out process);
             inspectedIsWeChat = Native.IsWeChat(process);
+            Logger.Info("foreground window=" + window + " process=" + process + " wechat=" + inspectedIsWeChat);
         }
 
         if (!inspectedIsWeChat || !active) return;
         var view = ReadChat(window);
         latest = view;
+        if (view == null) Logger.Warn("chat read failed window=" + window);
+        else Logger.Info("chat read window=" + window + " account=" + (string.IsNullOrEmpty(view.WeChatId) ? "unbound" : view.WeChatId)
+            + " send=" + view.SendEnabled + " bounds=" + view.Bounds.Left + "," + view.Bounds.Top + "," + view.Bounds.Right + "," + view.Bounds.Bottom);
         status.Text = view != null && view.WeChatId.Length == 0
             ? "当前微信窗口未绑定。被拦截的发送操作需要确认。"
             : view == null || !view.SendEnabled
@@ -693,14 +709,12 @@ internal sealed class GuardForm : Form
 
     private ChatView ReadChat(IntPtr window)
     {
-        string account = windowAccounts.Get(window);
-        if (account.Length == 0)
-        {
-            string candidate = ChatView.CandidateAccountId(window);
-            if (candidate.Length > 0 && rules.GetWeChat(candidate) != null)
-                account = candidate;
-        }
-        return ChatView.Read(window, account);
+        return ChatView.Read(window, BoundAccount(window));
+    }
+
+    private string BoundAccount(IntPtr window)
+    {
+        return WindowAccounts.Get(window, rules.WeChats.Select(account => account.Id));
     }
 
     private ChatView ViewFor(IntPtr window)
@@ -802,6 +816,8 @@ internal sealed class GuardForm : Form
         if (working) return;
         working = true;
         int version = inputVersion;
+        Logger.Info("send attempt queued window=" + original.Window + " account=" + (string.IsNullOrEmpty(original.WeChatId) ? "unbound" : original.WeChatId)
+            + " version=" + version);
         BeginInvoke(new Action(async delegate
         {
             try { await HandleAttempt(original, version); }
@@ -815,24 +831,38 @@ internal sealed class GuardForm : Form
         using (var initial = original.ReadTitle())
         {
             await Task.Delay(58);
-            if (!active || version != inputVersion || Native.GetForegroundWindow() != original.Window) return;
+            if (!active || version != inputVersion || Native.GetForegroundWindow() != original.Window)
+            {
+                Logger.Warn("send attempt cancelled before read version=" + version + " current=" + inputVersion);
+                return;
+            }
             var current = ReadChat(original.Window);
             using (var title = current == null ? null : current.ReadTitle())
             {
                 if (initial == null || title == null || initial.Signature != title.Signature
                     || original.WeChatId != current.WeChatId)
                 {
+                    Logger.Warn("conversation mismatch initial=" + (initial == null ? "null" : Logger.Short(initial.Signature))
+                        + " current=" + (title == null ? "null" : Logger.Short(title.Signature))
+                        + " accountBefore=" + original.WeChatId + " accountNow=" + (current == null ? "-" : current.WeChatId));
                     Notify("当前会话未能确认", "草稿仍在微信。请看清聊天标题，再重新发送。");
                     return;
                 }
-                string recognized = await TitleReader.Read(current.Window, title);
+                var exactRule = rules.FindRecognized(title.Signature, null, current.WeChatId);
+                string recognized = null;
+                if (exactRule == null)
+                    recognized = await TitleReader.Read(current.Window, title);
                 if (!active || version != inputVersion || Native.GetForegroundWindow() != original.Window) return;
-                var rule = rules.FindRecognized(title.Signature, recognized, current.WeChatId);
+                var rule = exactRule ?? rules.FindRecognized(title.Signature, recognized, current.WeChatId);
+                Logger.Info("rule match signature=" + Logger.Short(title.Signature) + " recognized=" + Logger.Short(recognized)
+                    + " account=" + current.WeChatId + " match=" + (rule == null ? "none" : (rule.Allow ? "allow" : "confirm"))
+                    + " fast=" + (exactRule != null && exactRule.Allow));
                 if (rules.RequiresConfirmation(title.Signature, recognized, current.WeChatId, rule))
                 {
                     using (var dialog = ChatDialog.Confirm(title, rule, current.WeChatId))
                     {
                         if (dialog.ShowDialog() != DialogResult.OK) return;
+                        Logger.Info("confirmation accepted account=" + current.WeChatId);
                     }
                     if (!active || !Native.RestoreForConfirmation(original.Window))
                     {
@@ -849,17 +879,26 @@ internal sealed class GuardForm : Form
                     if (finalTitle == null || finalTitle.Signature != title.Signature
                         || finalView.WeChatId != current.WeChatId)
                     {
+                        Logger.Warn("final verification failed finalTitle=" + (finalTitle == null ? "null" : Logger.Short(finalTitle.Signature))
+                            + " expectedTitle=" + Logger.Short(title.Signature)
+                            + " finalAccount=" + (finalView == null ? "null" : finalView.WeChatId)
+                            + " expectedAccount=" + current.WeChatId
+                            + " rule=" + (rule == null ? "none" : (rule.Allow ? "allow" : "confirm")));
                         Notify("会话或发送状态已变化", "草稿留在微信。请检查后重新发送。");
                         return;
                     }
                     if (!Native.ClickSendButton(finalView.Window, finalView.SendCenter))
+                    {
+                        Logger.Error("click send failed");
                         Notify("未能触发微信发送", "请返回原聊天检查草稿。");
+                    }
+                    else Logger.Info("send click delivered");
                 }
             }
         }
     }
 
-    private async Task Enroll()
+    private async Task Enroll(Rules.Entry refresh = null)
     {
         if (enrolling || working) return;
         enrolling = true;
@@ -867,8 +906,9 @@ internal sealed class GuardForm : Form
         Hide();
         try
         {
-            Notify("请切回要添加的微信聊天", "3 秒后读取当前聊天标题。");
+            Notify(refresh == null ? "请切回要添加的微信聊天" : "请打开该规则对应的微信会话", "3 秒后读取当前聊天标题。");
             await Task.Delay(3000);
+            if (IsDisposed) return;
             IntPtr target = Native.GetForegroundWindow();
             int process;
             Native.GetWindowThreadProcessId(target, out process);
@@ -894,39 +934,49 @@ internal sealed class GuardForm : Form
                     if (verified == null || verified.Signature != title.Signature)
                     {
                         ShowSettings();
-                        MessageBox.Show(this, "会话已切换，请重新添加。", Text);
+                    MessageBox.Show(this, "会话已切换，请重试。", Text);
                         return;
                     }
                 }
                 ShowSettings();
                 if (view.WeChatId.Length == 0 && !BindWindow(target, process)) return;
-                string accountId = windowAccounts.Get(target);
+                string accountId = BoundAccount(target);
                 if (accountId.Length == 0) return;
-                var old = rules.Find(title.Signature, accountId)
+                if (refresh != null && refresh.WeChatId.Length != 0 && refresh.WeChatId != accountId)
+                {
+                    MessageBox.Show(this, "当前窗口绑定的微信账号与原规则不同。请切回原账号后重试。", Text);
+                    return;
+                }
+                if (refresh != null && rules.Entries.Any(entry => entry != refresh
+                    && entry.WeChatId == accountId && entry.Signature == title.Signature))
+                {
+                    MessageBox.Show(this, "当前会话已有另一条规则，请核对后重试。", Text);
+                    return;
+                }
+                var old = refresh ?? rules.Find(title.Signature, accountId)
                     ?? rules.FindRecognized(title.Signature, recognized, accountId);
-                using (var dialog = ChatDialog.Enroll(title, old, accountId, reading.DetectedType))
+                using (var dialog = ChatDialog.Enroll(title, old, accountId, reading.DetectedType, refresh != null))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK) return;
                     var replacement = new Rules.Entry(dialog.EntryName, title.Signature, dialog.EntryAllow,
-                        old == null || old.CreatedAt == DateTime.MinValue ? DateTime.Now : old.CreatedAt,
+                        old == null ? DateTime.Now : old.CreatedAt,
                         accountId, recognized, title.SavePreview(), reading.DetectedType, dialog.TypeOverride);
-                    if (old != null) rules.Entries.Remove(old);
-                    rules.Entries.Add(replacement);
-                    if (!SaveRules())
+                    if (old == null)
                     {
-                        rules.Entries.Remove(replacement);
-                        if (old != null) rules.Entries.Add(old);
+                        rules.Entries.Add(replacement);
+                        if (!SaveRules()) rules.Entries.Remove(replacement);
                     }
+                    else SaveReplacement(old, replacement);
                     RefreshEntries();
                 }
             }
         }
-        finally { enrolling = false; UpdateRuleButtons(); }
+        finally { enrolling = false; if (!IsDisposed) UpdateRuleButtons(); }
     }
 
     private void UpdateRuleButtons()
     {
-        editRule.Enabled = remove.Enabled = entries.SelectedItems.Count == 1 && !enrolling;
+        refreshRule.Enabled = editRule.Enabled = remove.Enabled = entries.SelectedItems.Count == 1 && !enrolling;
         bindWeChat.Enabled = enroll.Enabled = !enrolling;
     }
 
@@ -937,22 +987,29 @@ internal sealed class GuardForm : Form
         using (var dialog = ChatDialog.EditRule(original))
         {
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            int index = rules.Entries.IndexOf(original);
-            if (index < 0) return;
             var edited = new Rules.Entry(dialog.EntryName, original.Signature, dialog.EntryAllow,
                 original.CreatedAt, original.WeChatId, original.AutoTitle, original.TitleImage,
                 original.DetectedType, dialog.TypeOverride);
-            rules.Entries[index] = edited;
-            if (!SaveRules()) rules.Entries[index] = original;
+            var selected = SaveReplacement(original, edited) ? edited : original;
             RefreshEntries();
             foreach (ListViewItem row in entries.Items)
             {
-                if (row.Tag != rules.Entries[index]) continue;
+                if (row.Tag != selected) continue;
                 row.Selected = true;
                 row.EnsureVisible();
                 break;
             }
         }
+    }
+
+    private bool SaveReplacement(Rules.Entry original, Rules.Entry replacement)
+    {
+        int index = rules.Entries.IndexOf(original);
+        if (index < 0) return false;
+        rules.Entries[index] = replacement;
+        if (SaveRules()) return true;
+        rules.Entries[index] = original;
+        return false;
     }
 
     private void RemoveSelected()
@@ -967,9 +1024,10 @@ internal sealed class GuardForm : Form
 
     private bool SaveRules()
     {
-        try { rules.Save(); return true; }
+        try { rules.Save(); Logger.Info("rules saved entries=" + rules.Entries.Count + " accounts=" + rules.WeChats.Count); return true; }
         catch (Exception error)
         {
+            Logger.Error("rules save failed", error);
             MessageBox.Show(this, "保存配置失败。\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
@@ -989,7 +1047,6 @@ internal sealed class GuardForm : Form
             return;
         }
         watcher.Stop();
-        windowAccounts.Clear();
         Native.UnhookWindowsHookEx(keyboardHook);
         Native.UnhookWindowsHookEx(mouseHook);
         tray.Visible = false;

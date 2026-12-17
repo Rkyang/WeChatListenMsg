@@ -138,9 +138,11 @@ internal sealed class ChatDialog : Form
     }
 
     internal static ChatDialog Enroll(ChatTitle title, Rules.Entry existing, string weChatId,
-        ConversationType detectedType = ConversationType.Unknown)
+        ConversationType detectedType = ConversationType.Unknown, bool refresh = false)
     {
-        return new ChatDialog(title.Preview, existing, true, weChatId, false, detectedType);
+        var dialog = new ChatDialog(title.Preview, existing, true, weChatId, false, detectedType);
+        if (refresh) dialog.Text = "重新识别会话";
+        return dialog;
     }
 
     internal static ChatDialog EditRule(Rules.Entry existing)

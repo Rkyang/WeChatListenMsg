@@ -1,44 +1,46 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 
-internal sealed class WindowAccounts
+internal static class WindowAccounts
 {
-    // Windows removes window properties when the window is destroyed, even if its handle is reused.
-    private readonly string property = "listenMsg.Account." + Guid.NewGuid().ToString("N");
-    private readonly Dictionary<IntPtr, Binding> bindings = new Dictionary<IntPtr, Binding>();
-    private int sequence;
+    private static readonly string Property = "listenMsg.Account." + TokenFor(
+        Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).ToUpperInvariant()).ToString("X");
 
-    private sealed class Binding
+    internal static string Get(IntPtr window, IEnumerable<string> accountIds)
     {
-        internal IntPtr Token;
-        internal string Account;
+        IntPtr marker = Native.GetProp(window, Property);
+        if (marker == IntPtr.Zero) return string.Empty;
+        string account = string.Empty;
+        foreach (string id in accountIds)
+        {
+            if (TokenFor(id) != marker) continue;
+            if (account.Length != 0) return string.Empty;
+            account = id;
+        }
+        return account;
     }
 
-    internal string Get(IntPtr window)
+    internal static bool Set(IntPtr window, string account)
     {
-        Binding binding;
-        return bindings.TryGetValue(window, out binding) && Native.GetProp(window, property) == binding.Token
-            ? binding.Account : string.Empty;
+        return Native.SetProp(window, Property, TokenFor(account));
     }
 
-    internal bool Set(IntPtr window, string account)
+    internal static void Clear(IntPtr window)
     {
-        var token = new IntPtr(++sequence);
-        if (!Native.SetProp(window, property, token)) return false;
-        bindings[window] = new Binding { Token = token, Account = account };
-        return true;
+        Native.RemoveProp(window, Property);
     }
 
-    internal void Clear(IntPtr window)
+    // SetProp belongs to the WeChat window. The marker survives a listenMsg restart
+    // while the same window is alive and disappears when WeChat destroys the window.
+    private static IntPtr TokenFor(string value)
     {
-        if (Get(window).Length > 0) Native.RemoveProp(window, property);
-        bindings.Remove(window);
-    }
-
-    internal void Clear()
-    {
-        foreach (var item in bindings)
-            if (Native.GetProp(item.Key, property) == item.Value.Token) Native.RemoveProp(item.Key, property);
-        bindings.Clear();
+        using (var hash = SHA256.Create())
+        {
+            long token = BitConverter.ToInt64(hash.ComputeHash(Encoding.UTF8.GetBytes(value)), 0) & long.MaxValue;
+            return new IntPtr(token == 0 ? 1 : token);
+        }
     }
 }

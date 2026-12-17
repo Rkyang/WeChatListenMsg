@@ -191,20 +191,6 @@ internal static class Native
         catch (Win32Exception) { return false; }
     }
 
-    internal static string GetProcessPath(IntPtr window)
-    {
-        int process;
-        GetWindowThreadProcessId(window, out process);
-        try
-        {
-            using (var item = Process.GetProcessById(process))
-                return item.MainModule.FileName ?? string.Empty;
-        }
-        catch (ArgumentException) { return string.Empty; }
-        catch (InvalidOperationException) { return string.Empty; }
-        catch (Win32Exception) { return string.Empty; }
-    }
-
     private static bool HasComposition(IntPtr window)
     {
         if (window == IntPtr.Zero) return false;

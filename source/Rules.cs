@@ -113,11 +113,15 @@ internal sealed class Rules
     internal Entry FindRecognized(string signature, string title, string weChatId)
     {
         if (string.IsNullOrEmpty(weChatId)) return null;
-        var exact = Find(signature, weChatId);
-        if (exact != null && !exact.Allow) return exact;
+        var exact = Entries.FirstOrDefault(entry => entry.WeChatId == weChatId && entry.Signature == signature);
+        // A matching signature is the strongest local conversation check. Do not
+        // let a changed OCR string turn an exact white-list entry into a prompt.
+        if (exact != null) return exact;
+        var legacy = Find(signature, weChatId);
+        if (legacy != null && !legacy.Allow) return legacy;
         if (string.IsNullOrEmpty(title)) return null;
         var matching = Entries.Where(entry => entry.WeChatId == weChatId
-            && string.Equals(entry.AutoTitle, title, StringComparison.Ordinal)).Take(2).ToList();
+            && string.Equals(entry.AutoTitle, title, StringComparison.Ordinal)).Take(3).ToList();
         if (matching.Count == 1)
         {
             var match = matching[0];
